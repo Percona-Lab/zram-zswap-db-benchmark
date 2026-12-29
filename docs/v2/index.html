@@ -93,7 +93,7 @@ table.lt td{overflow-wrap:anywhere} table.lt td:first-child{min-width:92px}
 
 <h2>What we found so far</h2>
 <ul class="findings">
-<li><strong>zram and zswap: -1% to +3% at 48 GB</strong> against InnoDB with the best buffer pool that fits in RAM. In <a href="../v1/">v1</a>, on SATA SSDs with less data, zram gave +159%. The servers and versions differ as well, but a much faster disk leaves far less for compressed memory to save.</li>
+<li><strong>zram and zswap: -1.2% to +3.5% at 48 GB</strong> against InnoDB with the best buffer pool that fits in RAM. In <a href="../v1/">v1</a>, on SATA SSDs with less data, zram gave +159%. The servers and versions differ as well, but a much faster disk leaves far less for compressed memory to save.</li>
 <li><strong>Pools far beyond RAM were slower.</strong> The best pools with zram or zswap were 24 to 32 GB; at 48 GB throughput fell in every 48 GB workload.</li>
 <li><strong>MyRocks lz4 led only with uniform access at 48 GB</strong> (+12% against InnoDB). With skewed access InnoDB was ahead: MyRocks was at -24% and -38%.</li>
 <li><strong>InnoDB table compression cost 25% to 41% of throughput</strong> in all four workloads.</li>
