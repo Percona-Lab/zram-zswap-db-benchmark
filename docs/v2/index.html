@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zram, zswap and compressing engines for MySQL on NVMe (v2, interim)</title>
+<meta name="description" content="Interim results: InnoDB with zram and zswap, InnoDB table compression, MyRocks and TidesDB on an NVMe server, and how the state of the SSD changes the ranking.">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f6f5f2; --surface-1: #fcfcfb; --border: #e4e2dc; --grid: #ebe9e4;
+  --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+  --accent: #2a78d6;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300;
+  --tip-bg: #0b0b0b; --tip-fg: #fcfcfb;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #121211; --surface-1: #1a1a19; --border: #2e2e2b; --grid: #2a2a27;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #9a998f;
+    --accent: #3987e5;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #0ca30c;
+    --tip-bg: #f0efec; --tip-fg: #1a1a19;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121211; --surface-1: #1a1a19; --border: #2e2e2b; --grid: #2a2a27;
+  --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #9a998f;
+  --accent: #3987e5;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #0ca30c;
+  --tip-bg: #f0efec; --tip-fg: #1a1a19;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text-primary);
+  font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 64px; }
+h1 { font-size: clamp(26px, 4vw, 38px); line-height: 1.15; margin: 0 0 12px; letter-spacing: -0.01em; }
+h2 { font-size: 22px; margin: 48px 0 8px; }
+h3 { font-size: 16px; margin: 20px 0 6px; }
+p { margin: 8px 0; color: var(--text-secondary); max-width: 760px; }
+p strong, li strong { color: var(--text-primary); }
+a { color: var(--accent); }
+.lede { font-size: 18px; color: var(--text-secondary); }
+.note { font-size: 14px; color: var(--text-muted); }
+.disclosure { border-left: 3px solid var(--border); padding: 8px 14px; margin: 20px 0; font-size: 14px; color: var(--text-secondary); background: var(--surface-1); border-radius: 0 8px 8px 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 24px 0; }
+.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+.tile .v { font-size: 32px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.tile .k { font-size: 14px; color: var(--text-secondary); margin-top: 4px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin: 16px 0; }
+.card h3 { margin-top: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--text-secondary); margin: 4px 0 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.legend i.sq { height: 10px; width: 10px; border-radius: 2px; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { fill: var(--text-muted); font-size: 12px; }
+svg .lbl { fill: var(--text-secondary); font-size: 12px; }
+svg .val { fill: var(--text-primary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tip { position: fixed; pointer-events: none; background: var(--tip-bg); color: var(--tip-fg); font-size: 13px; line-height: 1.4;
+  padding: 8px 10px; border-radius: 8px; opacity: 0; transition: opacity .1s; z-index: 10; max-width: 280px; }
+ul.findings { padding-left: 20px; color: var(--text-secondary); max-width: 780px; }
+ul.findings li { margin: 6px 0; }
+details { margin: 8px 0; }
+summary { cursor: pointer; color: var(--text-secondary); font-size: 14px; }
+.tw { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; margin: 8px 0; min-width: 100%; }
+th, td { text-align: right; padding: 5px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; white-space: normal; min-width: 150px; }
+table.lt th, table.lt td { text-align: left; white-space: normal; }
+th { color: var(--text-secondary); font-weight: 600; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 4px; font-size: 13px; }
+.flow .b { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; background: var(--bg); color: var(--text-primary); }
+.flow .b.hl { border-color: var(--s1); }
+.flow .a { color: var(--text-muted); }
+pre { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow-x: auto; font-size: 13px; line-height: 1.45; }
+code { font-size: 0.92em; }
+footer { margin-top: 56px; font-size: 13px; color: var(--text-muted); border-top: 1px solid var(--border); padding-top: 16px; }
+</style><style>
+.panels{display:grid;grid-template-columns:1fr 1fr;gap:16px} .panels .card{margin:0} @media(max-width:760px){.panels{grid-template-columns:1fr}}
+.row{display:flex;align-items:center;gap:10px;font-size:13px;padding:4px 0;outline-offset:2px} .rl{flex:0 0 156px;color:var(--text-secondary)}
+.track{flex:1;display:flex;align-items:center;gap:8px;min-width:0} .track i{display:block;height:16px;border-radius:0 4px 4px 0;flex:none} .track b{font-weight:500;font-variant-numeric:tabular-nums}
+.row:hover i,.row:focus i{filter:brightness(1.1)} .grp{margin:0 0 14px} .gl{font-size:14px;font-weight:600;margin-bottom:2px}
+table.lt td{overflow-wrap:anywhere} table.lt td:first-child{min-width:92px}
+.status{border:1px solid var(--s4);border-radius:12px;padding:12px 16px;margin:16px 0;background:var(--surface-1);font-size:15px}
+</style></head><body><main>
+<p class="note"><a href="../">Percona Lab · benchmark study</a> · v2 · interim, 29 December 2026</p>
+<h1>zram, zswap and compressing engines for MySQL on NVMe</h1>
+<p class="lede">On a server with a fast NVMe SSD, letting the InnoDB buffer pool grow past RAM with zram or zswap brought almost nothing at 24 and 48 GB. At 96 GB, the state of the SSD decided which engine was faster.</p>
+<div class="status"><strong>Interim report.</strong> It covers 24 and 48 GB of tables, plus one disk test at 96 GB. Long runs that measure when the SSD reaches a steady state, at three fill levels, are in progress. The comparison at 72, 96 and 144 GB follows after them.</div>
+<div class="disclosure">This study was run and written up by an AI agent (Claude) under the direction of a person. The numbers are measured; the write-up and conclusions are AI-generated and were spot-checked only, so they may contain mistakes. <a href="https://github.com/Percona-Lab/zram-zswap-db-benchmark">Scripts and raw data</a>.</div>
+
+<h2>What we found so far</h2>
+<ul class="findings">
+<li><strong>zram and zswap: -1% to +3% at 48 GB</strong> against InnoDB with the best buffer pool that fits in RAM. In <a href="../v1/">v1</a>, on SATA SSDs with less data, zram gave +159%. The servers and versions differ as well, but a much faster disk leaves far less for compressed memory to save.</li>
+<li><strong>Pools far beyond RAM were slower.</strong> The best pools with zram or zswap were 24 to 32 GB; at 48 GB throughput fell in every 48 GB workload.</li>
+<li><strong>MyRocks lz4 led only with uniform access at 48 GB</strong> (+12% against InnoDB). With skewed access InnoDB was ahead: MyRocks was at -24% and -38%.</li>
+<li><strong>InnoDB table compression cost 25% to 41% of throughput</strong> in all four workloads.</li>
+<li><strong>A slowed SSD can change the winner.</strong> At 96 GB, InnoDB ran 58% faster when the drive was trimmed before the run; MyRocks changed by 1%.</li>
+</ul>
+
+<h2>Throughput at 24 and 48 GB</h2>
+<p>Transactions per second, higher is better. Each bar is the median of three runs of the method's best setting. Hover or focus a bar for the setting, the runs and p95 latency.</p>
+<div class="panels"><div class="card"><h3>24 GB, uniform</h3><div class="row" tabindex="0" data-t="InnoDB: 26 GB buffer pool. Runs: 11,733 / 11,698 / 11,621 tps. p95 7.4 ms. CPU 84% busy."><span class="rl">InnoDB</span><span class="track"><i style="width:79.9%;background:var(--s1)"></i><b>11,698</b></span></div><div class="row" tabindex="0" data-t="InnoDB + zram: 27 GB buffer pool, 32 GB zram device. Runs: 11,647 / 11,650 / 11,617 tps. p95 7.4 ms. CPU 84% busy."><span class="rl">InnoDB + zram</span><span class="track"><i style="width:79.6%;background:var(--s1)"></i><b>11,647</b></span></div><div class="row" tabindex="0" data-t="InnoDB + zswap: 27 GB buffer pool, zswap up to 80% of RAM. Runs: 10,671 / 11,438 / 11,472 tps. p95 7.6 ms. CPU 81% busy."><span class="rl">InnoDB + zswap</span><span class="track"><i style="width:78.2%;background:var(--s1)"></i><b>11,438</b></span></div><div class="row" tabindex="0" data-t="InnoDB table compression: 26 GB buffer pool. Runs: 6,863 / 6,922 / 6,957 tps. p95 14.2 ms. CPU 96% busy."><span class="rl">InnoDB table compression</span><span class="track"><i style="width:47.3%;background:var(--s1)"></i><b>6,922</b></span></div><div class="row" tabindex="0" data-t="MyRocks lz4: 16 GB block cache. Runs: 6,676 / 6,593 / 6,539 tps. p95 15.0 ms. CPU 94% busy."><span class="rl">MyRocks lz4</span><span class="track"><i style="width:45.1%;background:var(--s1)"></i><b>6,593</b></span></div><div class="row" tabindex="0" data-t="TidesDB lz4: 16 GB block cache. Runs: 1,989 / 2,028 / 1,973 tps. p95 69.3 ms. CPU 94% busy."><span class="rl">TidesDB lz4</span><span class="track"><i style="width:13.6%;background:var(--s1)"></i><b>1,989</b></span></div></div><div class="card"><h3>48 GB, uniform</h3><div class="row" tabindex="0" data-t="InnoDB: 26 GB buffer pool. Runs: 5,760 / 5,757 / 5,769 tps. p95 33.7 ms. CPU 54% busy."><span class="rl">InnoDB</span><span class="track"><i style="width:39.4%;background:var(--s1)"></i><b>5,760</b></span></div><div class="row" tabindex="0" data-t="InnoDB + zram: 32 GB buffer pool, 32 GB zram device. Runs: 5,920 / 5,768 / 5,904 tps. p95 30.8 ms. CPU 69% busy."><span class="rl">InnoDB + zram</span><span class="track"><i style="width:40.3%;background:var(--s1)"></i><b>5,904</b></span></div><div class="row" tabindex="0" data-t="InnoDB + zswap: 32 GB buffer pool, zswap up to 80% of RAM. Runs: 5,824 / 5,962 / 6,019 tps. p95 28.7 ms. CPU 70% busy."><span class="rl">InnoDB + zswap</span><span class="track"><i style="width:40.7%;background:var(--s1)"></i><b>5,962</b></span></div><div class="row" tabindex="0" data-t="InnoDB table compression: 24 GB buffer pool. Runs: 4,270 / 4,156 / 4,092 tps. p95 40.4 ms. CPU 73% busy."><span class="rl">InnoDB table compression</span><span class="track"><i style="width:28.4%;background:var(--s1)"></i><b>4,156</b></span></div><div class="row" tabindex="0" data-t="MyRocks lz4: 4 GB block cache. Runs: 6,504 / 6,290 / 6,439 tps. p95 15.6 ms. CPU 94% busy."><span class="rl">MyRocks lz4</span><span class="track"><i style="width:44.0%;background:var(--s1)"></i><b>6,439</b></span></div><div class="row" tabindex="0" data-t="TidesDB lz4: 4 GB block cache. Runs: 1,291 / 1,290 / 1,287 tps. p95 86.0 ms. CPU 96% busy."><span class="rl">TidesDB lz4</span><span class="track"><i style="width:8.8%;background:var(--s1)"></i><b>1,290</b></span></div></div><div class="card"><h3>48 GB, zipfian 0.8</h3><div class="row" tabindex="0" data-t="InnoDB: 26 GB buffer pool. Runs: 8,518 / 8,398 / 8,672 tps. p95 20.0 ms. CPU 71% busy."><span class="rl">InnoDB</span><span class="track"><i style="width:58.2%;background:var(--s1)"></i><b>8,518</b></span></div><div class="row" tabindex="0" data-t="InnoDB + zram: 24 GB buffer pool, 64 GB zram device. Runs: 8,513 / 8,413 / 8,369 tps. p95 20.4 ms. CPU 70% busy."><span class="rl">InnoDB + zram</span><span class="track"><i style="width:57.5%;background:var(--s1)"></i><b>8,413</b></span></div><div class="row" tabindex="0" data-t="InnoDB + zswap: 24 GB buffer pool, zswap up to 80% of RAM. Runs: 8,569 / 8,182 / 8,558 tps. p95 20.0 ms. CPU 71% busy."><span class="rl">InnoDB + zswap</span><span class="track"><i style="width:58.5%;background:var(--s1)"></i><b>8,558</b></span></div><div class="row" tabindex="0" data-t="InnoDB table compression: 26 GB buffer pool. Runs: 5,550 / 5,571 / 5,470 tps. p95 23.1 ms. CPU 80% busy."><span class="rl">InnoDB table compression</span><span class="track"><i style="width:37.9%;background:var(--s1)"></i><b>5,550</b></span></div><div class="row" tabindex="0" data-t="MyRocks lz4: 4 GB block cache. Runs: 6,514 / 6,459 / 6,321 tps. p95 15.6 ms. CPU 94% busy."><span class="rl">MyRocks lz4</span><span class="track"><i style="width:44.1%;background:var(--s1)"></i><b>6,459</b></span></div><div class="row" tabindex="0" data-t="TidesDB lz4: 16 GB block cache. Runs: 3,509 / 3,326 / 3,515 tps. p95 33.7 ms. CPU 88% busy."><span class="rl">TidesDB lz4</span><span class="track"><i style="width:24.0%;background:var(--s1)"></i><b>3,509</b></span></div></div><div class="card"><h3>48 GB, zipfian 0.99</h3><div class="row" tabindex="0" data-t="InnoDB: 20 GB buffer pool. Runs: 9,704 / 9,557 / 9,607 tps. p95 11.4 ms. CPU 75% busy."><span class="rl">InnoDB</span><span class="track"><i style="width:65.6%;background:var(--s1)"></i><b>9,607</b></span></div><div class="row" tabindex="0" data-t="InnoDB + zram: 24 GB buffer pool, 64 GB zram device. Runs: 9,576 / 9,505 / 9,562 tps. p95 11.2 ms. CPU 74% busy."><span class="rl">InnoDB + zram</span><span class="track"><i style="width:65.3%;background:var(--s1)"></i><b>9,562</b></span></div><div class="row" tabindex="0" data-t="InnoDB + zswap: 24 GB buffer pool, zswap up to 50% of RAM. Runs: 9,657 / 9,530 / 9,599 tps. p95 11.0 ms. CPU 74% busy."><span class="rl">InnoDB + zswap</span><span class="track"><i style="width:65.6%;background:var(--s1)"></i><b>9,599</b></span></div><div class="row" tabindex="0" data-t="InnoDB table compression: 26 GB buffer pool. Runs: 7,251 / 7,144 / 7,273 tps. p95 13.7 ms. CPU 80% busy."><span class="rl">InnoDB table compression</span><span class="track"><i style="width:49.5%;background:var(--s1)"></i><b>7,251</b></span></div><div class="row" tabindex="0" data-t="MyRocks lz4: 8 GB block cache. Runs: 5,946 / 5,967 / 5,843 tps. p95 20.7 ms. CPU 95% busy."><span class="rl">MyRocks lz4</span><span class="track"><i style="width:40.6%;background:var(--s1)"></i><b>5,946</b></span></div><div class="row" tabindex="0" data-t="TidesDB lz4: 16 GB block cache. Runs: 3,573 / 3,588 / 3,548 tps. p95 34.3 ms. CPU 86% busy."><span class="rl">TidesDB lz4</span><span class="track"><i style="width:24.4%;background:var(--s1)"></i><b>3,573</b></span></div></div></div>
+<details><summary>Table with settings and every run</summary><div class="tw"><table><thead><tr><th>Workload</th><th>Method</th><th>Best setting</th><th>tps</th><th>vs InnoDB</th><th>Runs</th><th>p95 ms</th></tr></thead><tbody><tr><td>24 GB, uniform</td><td>InnoDB</td><td>26 GB buffer pool</td><td>11,698</td><td></td><td>11,733 / 11,698 / 11,621</td><td>7.4</td></tr><tr><td>24 GB, uniform</td><td>InnoDB + zram</td><td>27 GB buffer pool, 32 GB zram device</td><td>11,647</td><td>-0%</td><td>11,647 / 11,650 / 11,617</td><td>7.4</td></tr><tr><td>24 GB, uniform</td><td>InnoDB + zswap</td><td>27 GB buffer pool, zswap up to 80% of RAM</td><td>11,438</td><td>-2%</td><td>10,671 / 11,438 / 11,472</td><td>7.6</td></tr><tr><td>24 GB, uniform</td><td>InnoDB table compression</td><td>26 GB buffer pool</td><td>6,922</td><td>-41%</td><td>6,863 / 6,922 / 6,957</td><td>14.2</td></tr><tr><td>24 GB, uniform</td><td>MyRocks lz4</td><td>16 GB block cache</td><td>6,593</td><td>-44%</td><td>6,676 / 6,593 / 6,539</td><td>15.0</td></tr><tr><td>24 GB, uniform</td><td>TidesDB lz4</td><td>16 GB block cache</td><td>1,989</td><td>-83%</td><td>1,989 / 2,028 / 1,973</td><td>69.3</td></tr><tr><td>48 GB, uniform</td><td>InnoDB</td><td>26 GB buffer pool</td><td>5,760</td><td></td><td>5,760 / 5,757 / 5,769</td><td>33.7</td></tr><tr><td>48 GB, uniform</td><td>InnoDB + zram</td><td>32 GB buffer pool, 32 GB zram device</td><td>5,904</td><td>+2%</td><td>5,920 / 5,768 / 5,904</td><td>30.8</td></tr><tr><td>48 GB, uniform</td><td>InnoDB + zswap</td><td>32 GB buffer pool, zswap up to 80% of RAM</td><td>5,962</td><td>+3%</td><td>5,824 / 5,962 / 6,019</td><td>28.7</td></tr><tr><td>48 GB, uniform</td><td>InnoDB table compression</td><td>24 GB buffer pool</td><td>4,156</td><td>-28%</td><td>4,270 / 4,156 / 4,092</td><td>40.4</td></tr><tr><td>48 GB, uniform</td><td>MyRocks lz4</td><td>4 GB block cache</td><td>6,439</td><td>+12%</td><td>6,504 / 6,290 / 6,439</td><td>15.6</td></tr><tr><td>48 GB, uniform</td><td>TidesDB lz4</td><td>4 GB block cache</td><td>1,290</td><td>-78%</td><td>1,291 / 1,290 / 1,287</td><td>86.0</td></tr><tr><td>48 GB, zipfian 0.8</td><td>InnoDB</td><td>26 GB buffer pool</td><td>8,518</td><td></td><td>8,518 / 8,398 / 8,672</td><td>20.0</td></tr><tr><td>48 GB, zipfian 0.8</td><td>InnoDB + zram</td><td>24 GB buffer pool, 64 GB zram device</td><td>8,413</td><td>-1%</td><td>8,513 / 8,413 / 8,369</td><td>20.4</td></tr><tr><td>48 GB, zipfian 0.8</td><td>InnoDB + zswap</td><td>24 GB buffer pool, zswap up to 80% of RAM</td><td>8,558</td><td>+0%</td><td>8,569 / 8,182 / 8,558</td><td>20.0</td></tr><tr><td>48 GB, zipfian 0.8</td><td>InnoDB table compression</td><td>26 GB buffer pool</td><td>5,550</td><td>-35%</td><td>5,550 / 5,571 / 5,470</td><td>23.1</td></tr><tr><td>48 GB, zipfian 0.8</td><td>MyRocks lz4</td><td>4 GB block cache</td><td>6,459</td><td>-24%</td><td>6,514 / 6,459 / 6,321</td><td>15.6</td></tr><tr><td>48 GB, zipfian 0.8</td><td>TidesDB lz4</td><td>16 GB block cache</td><td>3,509</td><td>-59%</td><td>3,509 / 3,326 / 3,515</td><td>33.7</td></tr><tr><td>48 GB, zipfian 0.99</td><td>InnoDB</td><td>20 GB buffer pool</td><td>9,607</td><td></td><td>9,704 / 9,557 / 9,607</td><td>11.4</td></tr><tr><td>48 GB, zipfian 0.99</td><td>InnoDB + zram</td><td>24 GB buffer pool, 64 GB zram device</td><td>9,562</td><td>-0%</td><td>9,576 / 9,505 / 9,562</td><td>11.2</td></tr><tr><td>48 GB, zipfian 0.99</td><td>InnoDB + zswap</td><td>24 GB buffer pool, zswap up to 50% of RAM</td><td>9,599</td><td>-0%</td><td>9,657 / 9,530 / 9,599</td><td>11.0</td></tr><tr><td>48 GB, zipfian 0.99</td><td>InnoDB table compression</td><td>26 GB buffer pool</td><td>7,251</td><td>-25%</td><td>7,251 / 7,144 / 7,273</td><td>13.7</td></tr><tr><td>48 GB, zipfian 0.99</td><td>MyRocks lz4</td><td>8 GB block cache</td><td>5,946</td><td>-38%</td><td>5,946 / 5,967 / 5,843</td><td>20.7</td></tr><tr><td>48 GB, zipfian 0.99</td><td>TidesDB lz4</td><td>16 GB block cache</td><td>3,573</td><td>-63%</td><td>3,573 / 3,588 / 3,548</td><td>34.3</td></tr></tbody></table></div></details>
+<p class="note">TidesDB is an early engine, tested through Evgeniy Patlan's experimental port to MySQL 9.7. It is not a supported Percona product. Its throughput was still changing during several measured windows (down by more than 60% at 24 GB), so its bars are rough.</p>
+
+<h2>The state of the SSD can change the winner</h2>
+<p>The database drive was trimmed only by Ubuntu's weekly job. After a trim it took about 90,000 random 16 KB writes per second; under days of heavy writing with the larger data sets this fell to about 40,000. We repeated four settings at 96 GB (zipfian 0.8) with a trim before every run.</p>
+<div class="card"><div class="legend"><span><i class="sq" style="background:var(--s1)"></i>slow disk (main run)</span><span><i class="sq" style="background:var(--s2)"></i>trimmed before the run</span></div><div class="grp"><div class="gl">InnoDB, 26 GB pool</div><div class="row" tabindex="0" data-t="InnoDB, 26 GB pool, slowed disk. Runs: 4,653 tps. p95 64.5 ms."><span class="rl">slow disk</span><span class="track"><i style="width:42.4%;background:var(--s1)"></i><b>4,653</b></span></div><div class="row" tabindex="0" data-t="InnoDB, 26 GB pool, disk trimmed before the run. Runs: 7,485 / 7,231 tps. p95 24.2 ms."><span class="rl">trimmed before the run</span><span class="track"><i style="width:67.0%;background:var(--s2)"></i><b>7,358</b></span></div></div><div class="grp"><div class="gl">InnoDB, 16 GB pool</div><div class="row" tabindex="0" data-t="InnoDB, 16 GB pool, slowed disk. Runs: 4,742 / 4,330 / 4,072 tps. p95 70.5 ms."><span class="rl">slow disk</span><span class="track"><i style="width:39.5%;background:var(--s1)"></i><b>4,330</b></span></div><div class="row" tabindex="0" data-t="InnoDB, 16 GB pool, disk trimmed before the run. Runs: 6,072 tps. p95 30.3 ms."><span class="rl">trimmed before the run</span><span class="track"><i style="width:55.3%;background:var(--s2)"></i><b>6,072</b></span></div></div><div class="grp"><div class="gl">MyRocks lz4, 4 GB cache</div><div class="row" tabindex="0" data-t="MyRocks lz4, 4 GB cache, slowed disk. Runs: 5,476 / 5,551 / 5,581 tps. p95 16.1 ms."><span class="rl">slow disk</span><span class="track"><i style="width:50.6%;background:var(--s1)"></i><b>5,551</b></span></div><div class="row" tabindex="0" data-t="MyRocks lz4, 4 GB cache, disk trimmed before the run. Runs: 5,578 / 5,666 tps. p95 16.1 ms."><span class="rl">trimmed before the run</span><span class="track"><i style="width:51.2%;background:var(--s2)"></i><b>5,622</b></span></div></div><div class="grp"><div class="gl">MyRocks lz4, 16 GB cache</div><div class="row" tabindex="0" data-t="MyRocks lz4, 16 GB cache, slowed disk. Runs: 5,463 tps. p95 16.4 ms."><span class="rl">slow disk</span><span class="track"><i style="width:49.8%;background:var(--s1)"></i><b>5,463</b></span></div><div class="row" tabindex="0" data-t="MyRocks lz4, 16 GB cache, disk trimmed before the run. Runs: 5,572 tps. p95 15.8 ms."><span class="rl">trimmed before the run</span><span class="track"><i style="width:50.8%;background:var(--s2)"></i><b>5,572</b></span></div></div></div>
+<p>On the slow disk MyRocks led InnoDB with a 26 GB pool by 19%. On the trimmed disk InnoDB led by 31%. InnoDB writes far more, so it depends on how fast the drive absorbs writes; MyRocks was limited by the CPU in both cases.</p>
+<p><strong>Which one is right?</strong> A database that runs for months sees the steady state, not a freshly trimmed drive. How soon a drive gets there, and how much its fill level matters, is what the current runs measure. The 24 and 48 GB results above were mostly taken while the drive was still fast, so they may be better than what a long-running server would see.</p>
+<details><summary>Table</summary><div class="tw"><table><thead><tr><th>96 GB, zipfian 0.8</th><th>Slow disk, runs</th><th>Trimmed, runs</th><th>Change</th></tr></thead><tbody><tr><td>InnoDB, 26 GB pool</td><td>4,653</td><td>7,485 / 7,231</td><td>+58%</td></tr><tr><td>InnoDB, 16 GB pool</td><td>4,742 / 4,330 / 4,072</td><td>6,072</td><td>+40%</td></tr><tr><td>MyRocks lz4, 4 GB cache</td><td>5,476 / 5,551 / 5,581</td><td>5,578 / 5,666</td><td>+1%</td></tr><tr><td>MyRocks lz4, 16 GB cache</td><td>5,463</td><td>5,572</td><td>+2%</td></tr></tbody></table></div></details>
+
+<h2>How it was tested</h2>
+<div class="tw"><table class="lt"><tbody>
+<tr><td>Server</td><td>Bare metal, AMD EPYC 4245P (6 cores, 12 threads), 32 GB RAM, 2 × Samsung PM9A3 960 GB NVMe: one for the database, one for the system and clean data copies. Ubuntu 26.04, kernel 7.0.</td></tr>
+<tr><td>Database</td><td>Percona Server 9.7.2-3 built from source with MyRocks, plus TidesDB 10.2.1 through tidesdb-mysql 0.6.1.</td></tr>
+<tr><td>Workload</td><td>sysbench 1.0.20 <code>oltp_read_write</code>, 64 threads on the same server, 16 tables, data that compresses about 3× with lz4 (<a href="https://github.com/Percona-Lab/sysbench-compressible">sysbench-compressible</a>, <code>--data-random-pct=10</code>).</td></tr>
+<tr><td>Each run</td><td>Clean copy of the data, 10 to 20 minutes of warm-up, 10 minutes measured. Every method was tried with several memory sizes; the best setting was run three times.</td></tr>
+<tr><td>Server settings</td><td><code>innodb_redo_log_capacity=8G</code>, <code>innodb_io_capacity=2000</code>, <code>innodb_io_capacity_max=4000</code>, <code>innodb_buffer_pool_instances=8</code>, binary log on with <code>sync_binlog=0</code>, <code>binlog_expire_logs_seconds=60</code>, <code>max_binlog_size=256M</code>. MyRocks: lz4 on all levels. TidesDB: <code>tidesdb_max_open_sstables=16384</code>. MyRocks and TidesDB runs used a 1 GB InnoDB buffer pool.</td></tr>
+<tr><td>zram</td><td>lz4, 32 or 64 GB device, priority 100, with a swap file on the database drive behind it. <code>vm.swappiness=180</code>.</td></tr>
+<tr><td>zswap</td><td>lz4, up to 50% or 80% of RAM, shrinker off, same swap file. <code>vm.swappiness=100</code>.</td></tr>
+<tr><td>zram and zswap</td><td><code>vm.page-cluster=0</code>, <code>vm.watermark_boost_factor=0</code>, <code>vm.watermark_scale_factor=125</code>.</td></tr>
+<tr><td>Table compression</td><td><code>ROW_FORMAT=COMPRESSED KEY_BLOCK_SIZE=8</code> (zlib).</td></tr>
+</tbody></table></div>
+<p><a href="https://github.com/Percona-Lab/zram-zswap-db-benchmark/blob/main/data/v2-results.jsonl">All v2 results</a>, including the larger sizes, are in the repository. Read the larger sizes with the disk check stored in each row (<code>fio</code>).</p>
+<footer>Percona Lab · <a href="../">all versions of this study</a> · <a href="https://github.com/Percona-Lab/zram-zswap-db-benchmark/issues">report a mistake</a></footer>
+</main><div class="tip" id="tip"></div><script>
+const tip=document.getElementById('tip');
+document.querySelectorAll('.row').forEach(r=>{const show=(x,y)=>{tip.textContent=r.dataset.t;tip.style.opacity=1;const w=tip.offsetWidth,h=tip.offsetHeight;
+tip.style.left=Math.max(8,Math.min(x+14,innerWidth-w-8))+'px';tip.style.top=(y+h+24>innerHeight?y-h-12:y+14)+'px'};
+r.onmousemove=e=>show(e.clientX,e.clientY);r.onmouseleave=r.onblur=()=>tip.style.opacity=0;r.onfocus=()=>{const b=r.getBoundingClientRect();show(b.left+160,b.top)}});
+</script></body></html>

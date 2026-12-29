@@ -1,5 +1,12 @@
 # v2 protocol (draft, 2026-11-26)
 
+**What was actually run (December 2026)** differs from the draft below:
+- Data: 24, 48, 72, 96 and 144 GB of tables, all ~3x compressible. Access: uniform, zipfian 0.8 and 0.99, scrambled zipfian 0.99 at 96 and 144 GB.
+- Warm-up 10-20 min, 10 min measured, 64 threads only. The best setting of each method ran three times; other settings once.
+- zswap only with the shrinker off. zstd was not run. TidesDB v10.2.1 through tidesdb-mysql v0.6.1.
+- The data drive was not trimmed before the runs, only by the weekly system job. Runs whose disk check was more than 20% below the baseline were
+  kept, not repeated: this affects most runs at 96 and 144 GB. Follow-up: `scripts/trimtest.sh`, `scripts/steady.sh`, `scripts/steady95.sh`.
+
 Goal: on one fixed, dedicated box, show how each method performs as the data grows, **each at its best configuration
 for that hardware**, with the sweep behind every best point. No artificial limits (no reserved RAM, no fixed memory
 budgets): settings such as zram size or zswap pool size are tuning knobs that are swept like the buffer pool.
