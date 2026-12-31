@@ -6,7 +6,7 @@ how well 16 benchmarks' data compresses, and lz4 / zstd page latency next to sto
 
 Results: v1 (exploratory) https://percona-lab.github.io/zram-zswap-db-benchmark/v1/ ; v2 (NVMe server, consistent protocol, interim) https://percona-lab.github.io/zram-zswap-db-benchmark/v2/
 
-The rest of this page describes v1. v2: protocol in `v2/PROTOCOL.md`, scripts in `v2/scripts/`, results in `data/v2-results.jsonl`, page built by `site/build_v2.py`.
+The rest of this page describes v1. v2: protocol in `v2/PROTOCOL.md`, scripts in `v2/scripts/`, results in `data/v2-results.jsonl`, half-hour averages of the long runs in `data/v2-steady.csv` (made by `site/steady_data.py`), page built by `site/build_v2.py`.
 
 **This study was run and written up by an AI agent (Claude) under the direction of a person. The numbers are
 measured, but the write-up and conclusions are AI-generated and were spot-checked only; they may contain mistakes.**

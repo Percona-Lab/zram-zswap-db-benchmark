@@ -16,6 +16,6 @@ p{color:var(--muted)} a{color:var(--accent)}
 <h1>zram and zswap for MySQL: letting the InnoDB buffer pool grow past RAM</h1>
 <p>Can Linux compressed memory, or a compressing storage engine, make an I/O-bound MySQL workload faster on the same hardware?</p>
 <a class="card" href="v1/"><b>v1: exploratory study (November 2026)</b><span>Seven rounds on a 2017 Xeon with SATA SSDs: zram vs zswap, data compressibility of 16 benchmarks, InnoDB compression, ZFS, MyRocks, a data-size sweep and a real-data check.</span></a>
-<a class="card" href="v2/"><b>v2: NVMe server, consistent protocol (interim, December 2026)</b><span>AMD EPYC (Zen 5) with NVMe SSDs: InnoDB with zram and zswap, table compression, MyRocks and TidesDB at 24 and 48 GB, and how the state of the SSD can change the winner. Larger sizes and steady-state runs follow.</span></a>
+<a class="card" href="v2/"><b>v2: NVMe server, consistent protocol (interim, December 2026)</b><span>AMD EPYC (Zen 5) with NVMe SSDs: InnoDB with zram and zswap, table compression, MyRocks and TidesDB at 24 and 48 GB, how the state of the SSD can change the winner, and what slowed the drive. Larger sizes are not compared yet.</span></a>
 <p style="font-size:13px">AI-generated study, spot-checked only; it may contain mistakes. Source, scripts and data: <a href="https://github.com/Percona-Lab/zram-zswap-db-benchmark">github.com/Percona-Lab/zram-zswap-db-benchmark</a>.</p>
 </main></body></html>

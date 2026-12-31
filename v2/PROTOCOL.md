@@ -58,6 +58,11 @@ zstd only where lz4 does not fit.
   zram/zswap counters (incl. writeback), PSI, mysqld RSS/swap, pool fill, warm-up stability, binlog disk use.
 - Best points: 3 runs; sweep points: 2; order interleaved (not blocked by method); references re-run each session.
 
+## State of the SSD (added 2026-12-31)
+- Trim right before a run, or untrimmed leftovers from earlier runs change the result: `v2/scripts/steady.sh`, `steady95.sh` (fill level),
+  `recopy.sh` (repeated restores), `dirty.sh` (deleted data without a trim).
+- State the fill level of the drive. 70% and 95% full gave the same InnoDB throughput, 14% below a mostly empty drive.
+
 ## Report
 A separate v2 report: main chart (data size -> best tps per method, best settings on hover), drill-down (for a size and
 method: tps vs pool/cache size, one line per second knob), uniform / zipfian switch.
